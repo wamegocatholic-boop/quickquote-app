@@ -76,6 +76,8 @@
     const DollarSign = (p) => <Icon {...p}><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></Icon>;
     const Paperclip = (p) => <Icon {...p}><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></Icon>;
     const Camera = (p) => <Icon {...p}><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></Icon>;
+    const Share2 = (p) => <Icon {...p}><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></Icon>;
+    const BookUser = (p) => <Icon {...p}><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><circle cx="12" cy="8" r="2"/><path d="M15 13a3 3 0 1 0-6 0"/></Icon>;
 
     const STATES = ["AK", "AL", "AR", "AZ", "CA", "CO", "CT", "DC", "DE", "FL", "GA", "HI", "IA", "ID", "IL", "IN", "KS", "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ", "NM", "NV", "NY", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY"];
     const DEDUCTIBLES = ["$250", "$500", "$750", "$1000", "$1500", "$2000", "$2500"];
@@ -117,8 +119,10 @@
       { section: 'Personal Info', label: 'Driver License State', type: 'select', options: ['KS', 'MO', 'NE', 'IA', 'OK', 'CO', 'Other'] },
 
       { section: 'Home / Property', label: 'Property Address', type: 'text' },
+      { section: 'Home / Property', label: 'Prior / Current Address', type: 'text' },
       { section: 'Home / Property', label: 'Approximate Closing Date', type: 'date' },
       { section: 'Home / Property', label: 'Purchase Price', type: 'currency' },
+      { section: 'Home / Property', label: 'Occupancy Type', type: 'select', options: ['Primary Residence', 'Secondary / Vacation', 'Rental / Investment'] },
       { section: 'Home / Property', label: 'Year Roof Replaced', type: 'year' },
       { section: 'Home / Property', label: 'Square Footage', type: 'numeric' },
       { section: 'Home / Property', label: 'Year Built', type: 'year' },
@@ -148,6 +152,7 @@
     const CATEGORIES = [
       { id: 'inspection', label: 'Inspection Client', icon: Clipboard },
       { id: 'home', label: 'Homeowners', icon: Home },
+      { id: 'home_new_purchase', label: 'Homeowners - New Purchase', icon: Home },
       { id: 'auto', label: 'Auto', icon: Car },
       { id: 'cycle', label: 'Motorcycle/ATV', icon: Bike },
       { id: 'camper', label: 'Camper', icon: Truck },
@@ -179,7 +184,13 @@
       const [isSubmitting, setIsSubmitting] = useState(false);
       
       const [smsInfo, setSmsInfo] = useState({ name: '', phone: '' });
-      const [includeSignature, setIncludeSignature] = useState(false);
+      const [includeSignature, setIncludeSignature] = useState(() => {
+        try { return localStorage.getItem('fuma_include_signature') === 'true'; } catch (e) { return false; }
+      });
+      const handleToggleSignature = (val) => {
+        setIncludeSignature(val);
+        try { localStorage.setItem('fuma_include_signature', val ? 'true' : 'false'); } catch (e) {}
+      };
 
       // --- NEW: Custom Form State ---
       const [customFields, setCustomFields] = useState([]); // { id: 1, label: '', value: '' }
@@ -217,7 +228,8 @@
       const [farmProperty, setFarmProperty] = useState([]);
 
       const [home, setHome] = useState({
-        address: '', sqft: '', replacementCost: '', style: '', styleOther: '', basement: 'No', finishedBasement: 'No',
+        address: '', priorAddress: '', closingDate: '', purchasePrice: '', occupancy: 'Primary Residence',
+        sqft: '', replacementCost: '', style: '', styleOther: '', basement: 'No', finishedBasement: 'No',
         woodStove: 'No', detached: 'No', detachedDesc: '', age: '', mortgage: 'Yes', siding: '',
         updateElec: '', updatePlumb: '', updateHvac: '', updateRoof: '', roofMaterial: '', roofMaterialOther: '', notes: ''
       });
@@ -252,6 +264,7 @@
       const suggestionRef = useRef(null);
       const locationRef = useRef(null);
       const currentAddressRef = useRef(null);
+      const priorAddressRef = useRef(null);
       const naicsRef = useRef(null);
 
       // --- Force Scroll to Top on Step Change ---
@@ -297,23 +310,43 @@
           const config = params.get('config');
           if (config) {
             try {
-              const parsed = JSON.parse(atob(config));
+              const decoded = decodeURIComponent(escape(atob(config)));
+              const parsed = JSON.parse(decoded);
               setCustomFields(parsed.fields || []);
               setCustomFormTitle(parsed.title || 'Custom Data Form');
               setAppStep('customDataClient');
               setIsClientMode(true);
-            } catch (e) { console.error('Failed to parse custom config', e); }
+            } catch (e) {
+              try {
+                const parsed = JSON.parse(atob(config));
+                setCustomFields(parsed.fields || []);
+                setCustomFormTitle(parsed.title || 'Custom Data Form');
+                setAppStep('customDataClient');
+                setIsClientMode(true);
+              } catch (err) { console.error('Failed to parse custom config', err); }
+            }
           }
         } else if (mode === 'customQuote') {
           const config = params.get('config');
           if (config) {
             try {
-              const parsed = JSON.parse(atob(config));
+              const decoded = decodeURIComponent(escape(atob(config)));
+              const parsed = JSON.parse(decoded);
               setSelectedCats(parsed.cats || []);
               setHiddenQuoteFields(parsed.hidden || []);
+              if (parsed.customFields) setCustomFields(parsed.customFields);
               setAppStep('entry');
               setIsClientMode(true);
-            } catch (e) { console.error('Failed to parse quote config', e); }
+            } catch (e) {
+              try {
+                const parsed = JSON.parse(atob(config));
+                setSelectedCats(parsed.cats || []);
+                setHiddenQuoteFields(parsed.hidden || []);
+                if (parsed.customFields) setCustomFields(parsed.customFields);
+                setAppStep('entry');
+                setIsClientMode(true);
+              } catch (err) { console.error('Failed to parse quote config', err); }
+            }
           }
         }
       }, []);
@@ -321,9 +354,11 @@
       // --- Effects & Lookups ---
       useEffect(() => {
         const handleClickOutside = (event) => {
-          if (suggestionRef.current && !suggestionRef.current.contains(event.target) &&
-              locationRef.current && !locationRef.current.contains(event.target) &&
-              currentAddressRef.current && !currentAddressRef.current.contains(event.target)) {
+          const outsidePrimary = !suggestionRef.current || !suggestionRef.current.contains(event.target);
+          const outsideLocation = !locationRef.current || !locationRef.current.contains(event.target);
+          const outsideCurrent = !currentAddressRef.current || !currentAddressRef.current.contains(event.target);
+          const outsidePrior = !priorAddressRef.current || !priorAddressRef.current.contains(event.target);
+          if (outsidePrimary && outsideLocation && outsideCurrent && outsidePrior) {
             setShowSuggestions(false);
             setActiveAddressField(null);
           }
@@ -366,6 +401,8 @@
           setInspection({ ...inspection, location: query });
         } else if (fieldName === 'current') {
           setInspection({ ...inspection, currentAddress: query });
+        } else if (fieldName === 'priorAddress') {
+          setHome({ ...home, priorAddress: query });
         }
       };
 
@@ -380,6 +417,8 @@
           setInspection({ ...inspection, location: name });
         } else if (activeAddressField === 'current') {
           setInspection({ ...inspection, currentAddress: name });
+        } else if (activeAddressField === 'priorAddress') {
+          setHome({ ...home, priorAddress: name });
         }
         setShowSuggestions(false);
         setActiveAddressField(null);
@@ -422,59 +461,128 @@
         setTimeout(() => window.open('https://www.kdor.ks.gov/Apps/DLStatus/login.aspx', '_blank'), 1500);
       };
 
-      const handleSendSms = (type) => {
-        if (!smsInfo.phone) return setAlertMsg("Please enter a phone number.");
+      const encodeConfig = (obj) => {
+        try {
+          return btoa(unescape(encodeURIComponent(JSON.stringify(obj))));
+        } catch (e) {
+          return btoa(JSON.stringify(obj));
+        }
+      };
+
+      const copyTextToClipboard = (text, successMsg = "Copied to clipboard!") => {
+        if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text)
+            .then(() => setAlertMsg(successMsg))
+            .catch(() => {
+              const textArea = document.createElement("textarea");
+              textArea.value = text;
+              document.body.appendChild(textArea);
+              textArea.select();
+              try { document.execCommand('copy'); setAlertMsg(successMsg); }
+              catch (err) { setAlertMsg('Copy failed.'); }
+              document.body.removeChild(textArea);
+            });
+        } else {
+          const textArea = document.createElement("textarea");
+          textArea.value = text;
+          document.body.appendChild(textArea);
+          textArea.select();
+          try { document.execCommand('copy'); setAlertMsg(successMsg); }
+          catch (err) { setAlertMsg('Copy failed.'); }
+          document.body.removeChild(textArea);
+        }
+      };
+
+      const handlePickContact = async () => {
+        if (!('contacts' in navigator && 'ContactsManager' in window)) {
+          setAlertMsg("Contact Picker is supported on Android Chrome. On desktop or iOS, enter details manually or use Share / Copy Msg.");
+          return;
+        }
+        try {
+          const contacts = await navigator.contacts.select(['name', 'tel'], { multiple: false });
+          if (contacts && contacts.length > 0) {
+            const c = contacts[0];
+            if (c.name && c.name.length > 0) {
+              const fullName = c.name[0].trim();
+              const parts = fullName.split(/\s+/);
+              setClientFirst(parts[0] || '');
+              setClientLast(parts.slice(1).join(' ') || '');
+            }
+            if (c.tel && c.tel.length > 0) {
+              setSmsInfo(prev => ({ ...prev, phone: c.tel[0] }));
+            }
+          }
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            console.error("Contact picker error:", err);
+            setAlertMsg("Could not read contact. Please check Chrome permissions or enter manually.");
+          }
+        }
+      };
+
+      const buildClientMessage = (type) => {
         const baseUrl = window.location.href.split('?')[0];
         let link, message;
-        
+        const first = (clientFirst || '').trim();
+        const greeting = first ? `Hi ${first},` : 'Hi there,';
+        const greetingBang = first ? `Hi ${first}!` : 'Hi there!';
         const signature = includeSignature ? `\n\nHere's my contact info as well, feel free to reach out to me any time if you have questions or concerns as you are filling out the form. You can call or text me here on my cell anytime.\n\nZach Teske\n785-456-3505\nzteske@fumainsurance.com` : '';
-
         const nameParams = `&first=${encodeURIComponent(clientFirst)}&last=${encodeURIComponent(clientLast)}`;
 
         if (type === 'inspection') {
           link = `${baseUrl}?mode=client${nameParams}`;
-          message = `Hi ${smsInfo.name}, it was great meeting you! You can use this secure link to quickly provide the details for your insurance quotes: ${link}${signature}`;
+          message = `${greeting} it was great meeting you! You can use this secure link to quickly provide the details for your insurance quotes: ${link}${signature}`;
         } else if (type === 'payment') {
           link = `${baseUrl}?mode=payment${nameParams}`;
-          message = `Hi ${smsInfo.name}, your policy is ready! You can securely provide your payment details here: ${link}${signature}`;
+          message = `${greeting} your policy is ready! You can securely provide your payment details here: ${link}${signature}`;
         } else if (type === 'customData') {
-          const config = btoa(JSON.stringify({ title: customFormTitle, fields: customFields }));
+          const config = encodeConfig({ title: customFormTitle, fields: customFields });
           link = `${baseUrl}?mode=customData&config=${config}${nameParams}`;
-          message = `Hi ${smsInfo.name}, please securely provide the requested information using this link: ${link}${signature}`;
+          message = `${greeting} please securely provide the requested information using this link: ${link}${signature}`;
         } else if (type === 'customQuote') {
-          const config = btoa(JSON.stringify({ cats: selectedCats, hidden: hiddenQuoteFields }));
+          const validCustomFields = customFields.filter(f => f.label && f.label.trim());
+          const payload = { cats: selectedCats, hidden: hiddenQuoteFields };
+          if (validCustomFields.length > 0) payload.customFields = validCustomFields;
+          const config = encodeConfig(payload);
           link = `${baseUrl}?mode=customQuote&config=${config}${nameParams}`;
-          message = `Hi ${smsInfo.name}, you can use this secure link to provide details for your custom insurance quote: ${link}${signature}`;
+          message = `${greeting} you can use this secure link to provide details for your custom insurance quote: ${link}${signature}`;
         } else {
           link = `${baseUrl}?mode=fullclient${nameParams}`;
-          message = `Hi ${smsInfo.name}! You can use this secure link to select the coverage you need and quickly provide your details for a quote: ${link}${signature}`;
+          message = `${greetingBang} You can use this secure link to select the coverage you need and quickly provide your details for a quote: ${link}${signature}`;
         }
-        
+
+        return { link, message };
+      };
+
+      const handleSendSms = (type) => {
+        const { message } = buildClientMessage(type);
+        const phone = (smsInfo.phone || '').trim();
         const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
         const sep = isIOS ? '&' : '?';
-        window.location.href = `sms:${smsInfo.phone}${sep}body=${encodeURIComponent(message)}`;
+        window.location.href = `sms:${phone}${sep}body=${encodeURIComponent(message)}`;
+      };
+
+      const handleShareMessage = async (type) => {
+        const { message } = buildClientMessage(type);
+        if (navigator && navigator.share) {
+          try {
+            await navigator.share({ text: message });
+          } catch (err) {
+            if (err && err.name !== 'AbortError') {
+              copyTextToClipboard(message, "Could not open Share Sheet — full message copied to clipboard instead!");
+            }
+          }
+        } else {
+          copyTextToClipboard(message, "Share Sheet unavailable on this browser — full message copied to clipboard instead!");
+        }
       };
 
       const handleCopyLink = (type) => {
-        const baseUrl = window.location.href.split('?')[0];
-        const nameParams = `&first=${encodeURIComponent(clientFirst)}&last=${encodeURIComponent(clientLast)}`;
-        let link = `${baseUrl}?mode=fullclient${nameParams}`;
-        if (type === 'inspection') link = `${baseUrl}?mode=client${nameParams}`;
-        if (type === 'payment') link = `${baseUrl}?mode=payment${nameParams}`;
-        if (type === 'customData') link = `${baseUrl}?mode=customData&config=${btoa(JSON.stringify({ title: customFormTitle, fields: customFields }))}${nameParams}`;
-        if (type === 'customQuote') link = `${baseUrl}?mode=customQuote&config=${btoa(JSON.stringify({ cats: selectedCats, hidden: hiddenQuoteFields }))}${nameParams}`;
-        
-        if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(link).then(() => setAlertMsg("Link copied to clipboard!")).catch(e => console.error(e));
-        } else {
-            const textArea = document.createElement("textarea");
-            textArea.value = link;
-            document.body.appendChild(textArea);
-            textArea.select();
-            try { document.execCommand('copy'); setAlertMsg("Link copied to clipboard!"); } 
-            catch (err) { setAlertMsg('Copy failed.'); }
-            document.body.removeChild(textArea);
-        }
+        const { message } = buildClientMessage(type);
+        copyTextToClipboard(
+          message,
+          includeSignature ? "Full message (with signature) copied to clipboard!" : "Full message copied to clipboard!"
+        );
       };
 
       // --- Form Actions ---
@@ -491,7 +599,7 @@
         setFarmLocations([]);
         setFarmOutbuildings([]);
         setFarmProperty([]);
-        setHome({ address: '', sqft: '', replacementCost: '', style: '', styleOther: '', basement: 'No', finishedBasement: 'No', woodStove: 'No', detached: 'No', detachedDesc: '', age: '', mortgage: 'Yes', siding: '', updateElec: '', updatePlumb: '', updateHvac: '', updateRoof: '', roofMaterial: '', roofMaterialOther: '', notes: '' });
+        setHome({ address: '', priorAddress: '', closingDate: '', purchasePrice: '', occupancy: 'Primary Residence', sqft: '', replacementCost: '', style: '', styleOther: '', basement: 'No', finishedBasement: 'No', woodStove: 'No', detached: 'No', detachedDesc: '', age: '', mortgage: 'Yes', siding: '', updateElec: '', updatePlumb: '', updateHvac: '', updateRoof: '', roofMaterial: '', roofMaterialOther: '', notes: '' });
         setBusiness({ name: '', entity: '', fein: '', yearStarted: '', address: '', operations: '', employeesFt: '', employeesPt: '', payroll: '', income: '', classCode: '', losses: '', carrier: '', premium: '', renewalDate: '' });
         setWcCodes([]);
         setLife({ amount: '', term: '', healthNotes: '' });
@@ -514,7 +622,15 @@
         }
       };
 
-      const toggleCategory = (id) => { setSelectedCats(prev => prev.includes(id) ? prev.filter(c => c !== id) : [...prev, id]); };
+      const toggleCategory = (id) => {
+        setSelectedCats(prev => {
+          if (prev.includes(id)) return prev.filter(c => c !== id);
+          let next = [...prev, id];
+          if (id === 'home_new_purchase') next = next.filter(c => c !== 'home');
+          if (id === 'home') next = next.filter(c => c !== 'home_new_purchase');
+          return next;
+        });
+      };
       const formatDOB = (value) => {
         const v = value.replace(/\D/g, '').slice(0, 8);
         if (v.length >= 5) return `${v.slice(0, 2)}/${v.slice(2, 4)}/${v.slice(4)}`;
@@ -694,7 +810,16 @@
           });
         }
 
-        if (selectedCats.includes('home') || (selectedCats.includes('farm') && !farmNoDwelling)) {
+        if (selectedCats.includes('home_new_purchase')) {
+          t += `<h3 style="${h3Style}">NEW HOME PURCHASE DETAILS</h3>`;
+          t += `<p style="${pStyle}"><b>Property Being Purchased:</b> ${insured.address}</p>`;
+          t += `<p style="${pStyle}"><b>Prior / Current Address:</b> ${home.priorAddress}</p>`;
+          t += `<p style="${pStyle}"><b>Approximate Closing Date:</b> ${home.closingDate}</p>`;
+          t += `<p style="${pStyle}"><b>Purchase Price:</b> ${home.purchasePrice}</p>`;
+          t += `<p style="${pStyle}"><b>Occupancy Type:</b> ${home.occupancy}</p>`;
+        }
+
+        if (selectedCats.includes('home') || selectedCats.includes('home_new_purchase') || (selectedCats.includes('farm') && !farmNoDwelling)) {
           t += `<h3 style="${h3Style}">DWELLING DETAILS</h3>`;
           t += `<p style="${pStyle}"><b>Style:</b> ${home.style === 'Other' ? home.styleOther : home.style} | <b>Siding:</b> ${home.siding} | <b>Roof:</b> ${home.roofMaterial === 'Other' ? home.roofMaterialOther : home.roofMaterial}</p>`;
           t += `<p style="${pStyle}"><b>Square Footage:</b> ${home.sqft} | <b>Replacement Cost:</b> $${home.replacementCost} | <b>Age:</b> ${home.age}</p>`;
@@ -945,11 +1070,99 @@
         </>
       );
 
+      // --- SHARED ALERT & CLIENT SEND CONTROLS ---
+      const renderAlertModal = () => alertMsg ? (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-[100]">
+          <div className="bg-white p-6 rounded-xl shadow-xl max-w-sm w-full text-center border-t-4 border-[#D4AF37]">
+            <p className="text-lg font-bold text-slate-800 mb-6">{alertMsg}</p>
+            <button onClick={() => setAlertMsg('')} className="bg-black text-white px-6 py-2 rounded-lg font-bold w-full hover:bg-gray-800 transition-colors">OK</button>
+          </div>
+        </div>
+      ) : null;
+
+      const renderClientContactInputs = (withBorderTop = true) => (
+        <div className={`${withBorderTop ? 'border-t pt-4 mt-4' : ''} mb-4`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <span className="text-sm font-bold text-gray-700 uppercase tracking-wide">Client Info (Optional)</span>
+            <button
+              type="button"
+              onClick={handlePickContact}
+              className="flex items-center gap-1.5 bg-yellow-50 border border-[#D4AF37] text-black px-3 py-1.5 rounded-lg text-xs font-extrabold hover:bg-[#D4AF37] transition-colors shadow-sm"
+            >
+              <BookUser className="w-4 h-4" /> Pick from Contacts
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+            <input
+              placeholder="Client First Name (greeting & folder)"
+              autoComplete="given-name"
+              className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none"
+              value={clientFirst}
+              onChange={e => setClientFirst(e.target.value)}
+            />
+            <input
+              placeholder="Client Last Name (OneDrive folder)"
+              autoComplete="family-name"
+              className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none"
+              value={clientLast}
+              onChange={e => setClientLast(e.target.value)}
+            />
+          </div>
+          <input
+            placeholder="Phone Number (optional — leave blank to pick recipient in Messages)"
+            type="tel"
+            autoComplete="tel"
+            className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none w-full mb-3"
+            value={smsInfo.phone}
+            onChange={e => setSmsInfo({...smsInfo, phone: e.target.value})}
+          />
+          <label className="flex items-center gap-2 text-sm font-bold text-gray-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeSignature}
+              onChange={e => handleToggleSignature(e.target.checked)}
+              className="w-4 h-4 accent-[#D4AF37]"
+            />
+            Include my contact info / signature in message
+          </label>
+        </div>
+      );
+
+      const renderSendButtons = (type, disabled = false) => (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-4">
+          <button
+            disabled={disabled}
+            onClick={() => handleShareMessage(type)}
+            className="bg-[#D4AF37] text-black px-4 py-3 rounded font-extrabold hover:bg-[#b5952f] shadow-md transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            title="Opens Android Share Sheet with recent Google Messages conversations"
+          >
+            <Share2 className="w-4 h-4" /> Share to Text
+          </button>
+          <button
+            disabled={disabled}
+            onClick={() => handleSendSms(type)}
+            className="bg-black text-white px-4 py-3 rounded font-bold hover:bg-gray-800 shadow-md transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            title="Opens SMS app with message ready to send"
+          >
+            <MessageCircle className="w-4 h-4" /> Send SMS
+          </button>
+          <button
+            disabled={disabled}
+            onClick={() => handleCopyLink(type)}
+            className="bg-gray-200 text-black px-4 py-3 rounded font-bold hover:bg-gray-300 transition-colors shadow-sm disabled:opacity-50 flex items-center justify-center gap-2"
+            title="Copies full greeting, link, and signature (if checked)"
+          >
+            <Copy className="w-4 h-4" /> Copy Msg
+          </button>
+        </div>
+      );
+
       // --- RENDER COMPONENTS ---
 
       if (appStep === 'dashboard') {
         return (
           <div className="min-h-screen bg-gray-50 p-4 md:p-8 flex flex-col items-center" onKeyDown={handleGlobalKeyDown}>
+            {renderAlertModal()}
             <div className="max-w-3xl w-full bg-white rounded-2xl shadow-xl border border-gray-200 overflow-hidden">
                <div className="bg-black text-white p-6 flex flex-col items-center text-center border-b-4 border-[#D4AF37]">
                 <img src="logo.png" alt="FUMA Logo" className="h-16 w-auto object-contain drop-shadow-md mb-2" onError={e => e.target.style.display = 'none'} />
@@ -970,22 +1183,13 @@
       if (appStep === 'paymentDashboard') {
         return (
           <div className="min-h-screen bg-gray-50 p-4 md:p-8 flex flex-col items-center">
+            {renderAlertModal()}
             <div className="max-w-2xl w-full bg-white rounded-2xl shadow-xl border border-gray-200 overflow-hidden">
               <div className="p-8">
                 <button onClick={() => setAppStep('dashboard')} className="mb-6 text-sm font-bold text-gray-500 hover:text-black">&larr; Back to Dashboard</button>
                 <h2 className="text-2xl font-bold mb-4">Payment Link Generator</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-                  <input placeholder="Client First Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientFirst} onChange={e => setClientFirst(e.target.value)} />
-                  <input placeholder="Client Last Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientLast} onChange={e => setClientLast(e.target.value)} />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-                  <input placeholder="Client Name (for SMS text)" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.name} onChange={e => setSmsInfo({...smsInfo, name: e.target.value})} />
-                  <input placeholder="Phone Number" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.phone} onChange={e => setSmsInfo({...smsInfo, phone: e.target.value})} />
-                </div>
-                <div className="flex gap-2 mb-4">
-                  <button onClick={() => handleSendSms('payment')} className="bg-[#D4AF37] text-black px-4 py-3 rounded font-bold hover:bg-[#b5952f] flex-grow shadow-md transition-colors">Send Payment SMS</button>
-                  <button onClick={() => handleCopyLink('payment')} className="bg-gray-200 text-black px-4 py-3 rounded font-bold hover:bg-gray-300 transition-colors shadow-sm"><Copy className="w-5 h-5"/></button>
-                </div>
+                {renderClientContactInputs(false)}
+                {renderSendButtons('payment')}
                 <div className="border-t pt-4">
                   <button onClick={() => {
                     setPaymentInfo({...paymentInfo, firstName: clientFirst, lastName: clientLast});
@@ -1002,6 +1206,7 @@
       if (appStep === 'buildCustomData') {
         return (
           <div className="min-h-screen bg-gray-50 p-4 md:p-8 flex flex-col items-center">
+            {renderAlertModal()}
             <div className="max-w-2xl w-full bg-white rounded-2xl shadow-xl border border-gray-200 overflow-hidden">
               <div className="p-8">
                 <button onClick={() => setAppStep('dashboard')} className="mb-6 text-sm font-bold text-gray-500 hover:text-black">&larr; Back to Dashboard</button>
@@ -1017,19 +1222,9 @@
                     }} className="text-red-500 hover:text-red-700 p-2"><Trash2 className="w-5 h-5"/></button>
                   </div>
                 ))}
-                <button onClick={() => setCustomFields([...customFields, {label: '', value: ''}])} className="text-sm font-bold text-[#D4AF37] hover:text-[#b5952f] mb-6">+ Add Field</button>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4 border-t pt-4">
-                  <input placeholder="Client First Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientFirst} onChange={e => setClientFirst(e.target.value)} />
-                  <input placeholder="Client Last Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientLast} onChange={e => setClientLast(e.target.value)} />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-                  <input placeholder="Client Name (for SMS text)" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.name} onChange={e => setSmsInfo({...smsInfo, name: e.target.value})} />
-                  <input placeholder="Phone Number" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.phone} onChange={e => setSmsInfo({...smsInfo, phone: e.target.value})} />
-                </div>
-                <div className="flex gap-2 mb-4">
-                  <button onClick={() => handleSendSms('customData')} className="bg-black text-white px-4 py-3 rounded font-bold hover:bg-gray-800 flex-grow shadow-md transition-colors">Send Custom Form SMS</button>
-                  <button onClick={() => handleCopyLink('customData')} className="bg-gray-200 text-black px-4 py-3 rounded font-bold hover:bg-gray-300 transition-colors shadow-sm"><Copy className="w-5 h-5"/></button>
-                </div>
+                <button onClick={() => setCustomFields([...customFields, {label: '', value: ''}])} className="text-sm font-bold text-[#D4AF37] hover:text-[#b5952f] mb-4">+ Add Field</button>
+                {renderClientContactInputs(true)}
+                {renderSendButtons('customData')}
                 <div className="border-t pt-4">
                   <button onClick={() => {
                     setInsured({...insured, first1: clientFirst, last1: clientLast});
@@ -1046,6 +1241,7 @@
       if (appStep === 'buildCustomQuote') {
         return (
           <div className="min-h-screen bg-gray-50 p-4 md:p-8 flex flex-col items-center">
+            {renderAlertModal()}
             <div className="max-w-3xl w-full bg-white rounded-2xl shadow-xl border border-gray-200 overflow-hidden">
               <div className="p-8">
                 <button onClick={() => setAppStep('dashboard')} className="mb-6 text-sm font-bold text-gray-500 hover:text-black">&larr; Back to Dashboard</button>
@@ -1069,19 +1265,9 @@
                     }} className="text-red-500 hover:text-red-700 p-2"><Trash2 className="w-5 h-5"/></button>
                   </div>
                 ))}
-                <button onClick={() => setCustomFields([...customFields, {label: '', value: ''}])} className="text-sm font-bold text-[#D4AF37] hover:text-[#b5952f] mb-6">+ Add Field</button>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4 border-t pt-4">
-                  <input placeholder="Client First Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientFirst} onChange={e => setClientFirst(e.target.value)} />
-                  <input placeholder="Client Last Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientLast} onChange={e => setClientLast(e.target.value)} />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-                  <input placeholder="Client Name (for SMS text)" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.name} onChange={e => setSmsInfo({...smsInfo, name: e.target.value})} />
-                  <input placeholder="Phone Number" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.phone} onChange={e => setSmsInfo({...smsInfo, phone: e.target.value})} />
-                </div>
-                <div className="flex gap-2 mb-4">
-                  <button onClick={() => handleSendSms('customQuote')} className="bg-black text-white px-4 py-3 rounded font-bold hover:bg-gray-800 flex-grow shadow-md transition-colors">Send Custom Quote SMS</button>
-                  <button onClick={() => handleCopyLink('customQuote')} className="bg-gray-200 text-black px-4 py-3 rounded font-bold hover:bg-gray-300 transition-colors shadow-sm"><Copy className="w-5 h-5"/></button>
-                </div>
+                <button onClick={() => setCustomFields([...customFields, {label: '', value: ''}])} className="text-sm font-bold text-[#D4AF37] hover:text-[#b5952f] mb-4">+ Add Field</button>
+                {renderClientContactInputs(true)}
+                {renderSendButtons('customQuote')}
                 <div className="border-t pt-4">
                   <button onClick={() => {
                     setInsured({...insured, first1: clientFirst, last1: clientLast});
@@ -1099,6 +1285,7 @@
         const sections = [...new Set(AVAILABLE_FIELDS.map(f => f.section))];
         return (
           <div className="min-h-screen bg-gray-50 p-4 md:p-8 flex flex-col items-center">
+            {renderAlertModal()}
             <div className="max-w-3xl w-full bg-white rounded-2xl shadow-xl border border-gray-200 overflow-hidden">
               <div className="p-8">
                 <button onClick={() => setAppStep('dashboard')} className="mb-6 text-sm font-bold text-gray-500 hover:text-black">&larr; Back to Dashboard</button>
@@ -1130,22 +1317,12 @@
                   ))}
                 </div>
 
-                <div className="bg-blue-50 p-4 rounded-lg border border-blue-200 text-sm text-blue-800 font-medium mb-6">
+                <div className="bg-blue-50 p-4 rounded-lg border border-blue-200 text-sm text-blue-800 font-medium mb-4">
                   {customFields.length} field(s) selected. They will be displayed on the client's form in the exact order you selected them.
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4 border-t pt-4">
-                  <input placeholder="Client First Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientFirst} onChange={e => setClientFirst(e.target.value)} />
-                  <input placeholder="Client Last Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientLast} onChange={e => setClientLast(e.target.value)} />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-                  <input placeholder="Client Name (for SMS text)" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.name} onChange={e => setSmsInfo({...smsInfo, name: e.target.value})} />
-                  <input placeholder="Phone Number" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.phone} onChange={e => setSmsInfo({...smsInfo, phone: e.target.value})} />
-                </div>
-                <div className="flex gap-2 mb-4">
-                  <button disabled={customFields.length === 0} onClick={() => handleSendSms('customData')} className="bg-black text-white px-4 py-3 rounded font-bold hover:bg-gray-800 flex-grow shadow-md transition-colors disabled:opacity-50">Send Custom Form SMS</button>
-                  <button disabled={customFields.length === 0} onClick={() => handleCopyLink('customData')} className="bg-gray-200 text-black px-4 py-3 rounded font-bold hover:bg-gray-300 transition-colors shadow-sm disabled:opacity-50"><Copy className="w-5 h-5"/></button>
-                </div>
+                {renderClientContactInputs(true)}
+                {renderSendButtons('customData', customFields.length === 0)}
                 <div className="border-t pt-4">
                   <button disabled={customFields.length === 0} onClick={() => {
                     setInsured({...insured, first1: clientFirst, last1: clientLast});
@@ -1339,6 +1516,7 @@
       if (appStep === 'selection') {
         return (
           <div className="min-h-screen bg-gray-50 p-4 md:p-8 flex flex-col items-center">
+            {renderAlertModal()}
             <div className="max-w-2xl w-full bg-white rounded-2xl shadow-xl border border-gray-200 overflow-hidden">
               <div className="bg-black text-white p-6 flex flex-col items-center text-center border-b-4 border-[#D4AF37]">
                 <img src="logo.png" alt="FUMA Logo" className="h-16 w-auto object-contain drop-shadow-md mb-2" onError={e => e.target.style.display = 'none'} />
@@ -1346,6 +1524,9 @@
                 <p className="text-gray-400 mt-1 uppercase tracking-widest text-xs font-bold">{isClientMode ? 'Secure Client Portal' : 'Farmers Union Midwest Agency'}</p>
               </div>
               <div className="p-8">
+                {!isClientMode && (
+                  <button onClick={() => setAppStep('dashboard')} className="mb-4 text-sm font-bold text-gray-500 hover:text-black">&larr; Back to Dashboard</button>
+                )}
                 <h2 className="text-xl font-bold text-gray-800 mb-6 text-center">What type of quote are we working on?</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
                   {CATEGORIES.filter(cat => !(isClientMode && cat.id === 'inspection')).map(cat => (
@@ -1374,38 +1555,35 @@
                 {/* SMS Link Feature & Payment Shortcuts */}
                 {!isClientMode && (
                   <div className="mt-10 border-t pt-8">
-                    <h3 className="text-lg font-bold text-black mb-2 flex items-center gap-2"><MessageCircle className="w-5 h-5 text-[#D4AF37]"/> Agent SMS Tools</h3>
-                    <p className="text-sm text-gray-500 mb-4">Pre-fill the client's name below to generate custom links or start data collection.</p>
+                    <h3 className="text-lg font-bold text-black mb-1 flex items-center gap-2"><MessageCircle className="w-5 h-5 text-[#D4AF37]"/> Agent Send & Share Tools</h3>
+                    <p className="text-sm text-gray-500 mb-4">Pick a contact or enter the client's name to share straight to a recent text thread, send an SMS, or copy the full message.</p>
                     
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-                      <input placeholder="Client First Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientFirst} onChange={e => setClientFirst(e.target.value)} />
-                      <input placeholder="Client Last Name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={clientLast} onChange={e => setClientLast(e.target.value)} />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <input placeholder="Client Name (for SMS text)" autoComplete="name" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.name} onChange={e => setSmsInfo({...smsInfo, name: e.target.value})} />
-                      <input placeholder="Phone Number" type="tel" autoComplete="tel" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={smsInfo.phone} onChange={e => setSmsInfo({...smsInfo, phone: e.target.value})} />
-                    </div>
-                    
-                    <label className="flex items-center gap-2 text-sm font-bold text-gray-600 mt-3 cursor-pointer">
-                      <input type="checkbox" checked={includeSignature} onChange={e => setIncludeSignature(e.target.checked)} className="w-4 h-4 accent-[#D4AF37]" />
-                      Include my contact info / signature in text message
-                    </label>
+                    {renderClientContactInputs(false)}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
-                      <div className="flex gap-2">
-                        <button onClick={() => handleSendSms('inspection')} className="bg-black text-white font-bold px-4 py-3 rounded hover:bg-gray-800 transition-colors whitespace-nowrap flex-grow">Inspection Form</button>
-                        <button onClick={() => handleCopyLink('inspection')} className="bg-gray-200 text-gray-700 px-4 py-3 rounded hover:bg-gray-300 transition-colors flex-shrink-0 flex items-center justify-center" title="Copy Inspection Link"><Copy className="w-5 h-5"/></button>
+                    <div className="space-y-3 mt-4">
+                      <div>
+                        <p className="text-xs font-bold text-gray-500 uppercase mb-1.5">Inspection Form Link</p>
+                        <div className="flex gap-2">
+                          <button onClick={() => handleShareMessage('inspection')} className="bg-[#D4AF37] text-black font-extrabold px-3 py-3 rounded hover:bg-[#b5952f] transition-colors flex-grow flex items-center justify-center gap-1.5 text-sm shadow-sm"><Share2 className="w-4 h-4"/> Share</button>
+                          <button onClick={() => handleSendSms('inspection')} className="bg-black text-white font-bold px-3 py-3 rounded hover:bg-gray-800 transition-colors flex-grow flex items-center justify-center gap-1.5 text-sm shadow-sm"><MessageCircle className="w-4 h-4"/> SMS</button>
+                          <button onClick={() => handleCopyLink('inspection')} className="bg-gray-200 text-gray-800 font-bold px-3 py-3 rounded hover:bg-gray-300 transition-colors flex items-center justify-center gap-1.5 text-sm" title="Copy Full Inspection Message"><Copy className="w-4 h-4"/> Copy</button>
+                        </div>
                       </div>
-                      <div className="flex gap-2">
-                        <button onClick={() => handleSendSms('full')} className="bg-black text-white font-bold px-4 py-3 rounded hover:bg-gray-800 transition-colors whitespace-nowrap flex-grow">Full Quote Form</button>
-                        <button onClick={() => handleCopyLink('full')} className="bg-gray-200 text-gray-700 px-4 py-3 rounded hover:bg-gray-300 transition-colors flex-shrink-0 flex items-center justify-center" title="Copy Full Form Link"><Copy className="w-5 h-5"/></button>
+                      <div>
+                        <p className="text-xs font-bold text-gray-500 uppercase mb-1.5">Full Quote Form Link</p>
+                        <div className="flex gap-2">
+                          <button onClick={() => handleShareMessage('full')} className="bg-[#D4AF37] text-black font-extrabold px-3 py-3 rounded hover:bg-[#b5952f] transition-colors flex-grow flex items-center justify-center gap-1.5 text-sm shadow-sm"><Share2 className="w-4 h-4"/> Share</button>
+                          <button onClick={() => handleSendSms('full')} className="bg-black text-white font-bold px-3 py-3 rounded hover:bg-gray-800 transition-colors flex-grow flex items-center justify-center gap-1.5 text-sm shadow-sm"><MessageCircle className="w-4 h-4"/> SMS</button>
+                          <button onClick={() => handleCopyLink('full')} className="bg-gray-200 text-gray-800 font-bold px-3 py-3 rounded hover:bg-gray-300 transition-colors flex items-center justify-center gap-1.5 text-sm" title="Copy Full Quote Message"><Copy className="w-4 h-4"/> Copy</button>
+                        </div>
                       </div>
                     </div>
                     
                     <div className="mt-4 pt-4 border-t border-gray-100 flex gap-2">
                       <button onClick={() => setAppStep('payment')} className="bg-[#D4AF37] text-black font-bold px-4 py-3 rounded hover:bg-[#b5952f] transition-colors whitespace-nowrap flex-grow flex items-center justify-center gap-2"><DollarSign className="w-5 h-5" /> Collect Payment</button>
-                      <button onClick={() => handleSendSms('payment')} className="bg-gray-200 text-gray-700 px-4 py-3 rounded hover:bg-gray-300 transition-colors flex-shrink-0 flex items-center justify-center" title="Text Payment Link to Client"><MessageCircle className="w-5 h-5"/></button>
-                      <button onClick={() => handleCopyLink('payment')} className="bg-gray-200 text-gray-700 px-4 py-3 rounded hover:bg-gray-300 transition-colors flex-shrink-0 flex items-center justify-center" title="Copy Payment Link"><Copy className="w-5 h-5"/></button>
+                      <button onClick={() => handleShareMessage('payment')} className="bg-gray-200 text-gray-700 px-3 py-3 rounded hover:bg-gray-300 transition-colors flex-shrink-0 flex items-center justify-center" title="Share Payment Message"><Share2 className="w-5 h-5"/></button>
+                      <button onClick={() => handleSendSms('payment')} className="bg-gray-200 text-gray-700 px-3 py-3 rounded hover:bg-gray-300 transition-colors flex-shrink-0 flex items-center justify-center" title="Text Payment Message to Client"><MessageCircle className="w-5 h-5"/></button>
+                      <button onClick={() => handleCopyLink('payment')} className="bg-gray-200 text-gray-700 px-3 py-3 rounded hover:bg-gray-300 transition-colors flex-shrink-0 flex items-center justify-center" title="Copy Full Payment Message"><Copy className="w-5 h-5"/></button>
                     </div>
 
                   </div>
@@ -1621,7 +1799,11 @@
                 <>
                   {/* GLOBAL: Primary Address */}
                   <section className="bg-white p-4 rounded-lg border-l-4 border-black shadow-sm border border-gray-100">
-                    <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-black"><MapPin className="w-6 h-6 text-[#D4AF37]" /> Household / Primary Address</h2>
+                    <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-black">
+                      <MapPin className="w-6 h-6 text-[#D4AF37]" />
+                      {selectedCats.includes('home_new_purchase') ? 'Property Address (Home Being Purchased)' : 'Household / Primary Address'}
+                      {selectedCats.includes('home_new_purchase') && <span className="text-xs font-extrabold uppercase bg-yellow-100 text-black border border-[#D4AF37] px-2 py-0.5 rounded-full">New Purchase</span>}
+                    </h2>
                     <div className="relative" ref={suggestionRef}>
                       <input placeholder="Start typing address..." autoComplete="street-address" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none w-full font-medium" value={insured.address} onChange={e => handleAddressChange(e, 'primary')} />
                       {showSuggestions && activeAddressField === 'primary' && addressSuggestions.length > 0 && (
@@ -1835,8 +2017,47 @@
                 </section>
               )}
 
+              {/* NEW HOME PURCHASE DETAILS */}
+              {selectedCats.includes('home_new_purchase') && (
+                <section className="bg-white p-4 rounded-lg border-l-4 border-black shadow-sm border border-gray-100">
+                  <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-black"><Home className="w-6 h-6 text-[#D4AF37]" /> New Purchase Details</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="relative col-span-1 md:col-span-2" ref={priorAddressRef}>
+                      <label className="text-xs text-slate-500 block font-semibold mb-1 uppercase">Prior / Current Address (Where you currently live)</label>
+                      <input placeholder="Start typing current/prior address..." autoComplete="street-address" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none w-full" value={home.priorAddress} onChange={e => handleAddressChange(e, 'priorAddress')} />
+                      {showSuggestions && activeAddressField === 'priorAddress' && addressSuggestions.length > 0 && (
+                        <ul className="absolute z-10 w-full bg-white border border-slate-200 mt-1 rounded-lg shadow-xl max-h-60 overflow-y-auto">
+                          {addressSuggestions.map((item, idx) => (
+                            <li key={idx} onClick={() => handleSelectAddress(item)} className="p-3 hover:bg-yellow-50 cursor-pointer border-b last:border-b-0 text-sm text-slate-700">{item.display_name}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col">
+                      <label className="text-xs text-slate-500 block font-semibold mb-1 uppercase">Approximate Closing Date</label>
+                      <input type="date" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={home.closingDate} onChange={e => setHome({...home, closingDate: e.target.value})} />
+                    </div>
+
+                    <div className="flex flex-col">
+                      <label className="text-xs text-slate-500 block font-semibold mb-1 uppercase">Purchase Price</label>
+                      <input type="text" inputMode="numeric" placeholder="$0" className="border p-3 rounded bg-gray-50 focus:ring-2 ring-[#D4AF37] outline-none" value={home.purchasePrice} onChange={e => setHome({...home, purchasePrice: formatCurrency(e.target.value)})} />
+                    </div>
+
+                    <div className="border p-2 rounded bg-slate-50 focus-within:ring-2 ring-[#D4AF37] col-span-1 md:col-span-2">
+                      <label className="text-xs text-slate-500 block font-semibold uppercase">Occupancy Type</label>
+                      <select className="w-full bg-transparent font-semibold mt-1 outline-none cursor-pointer" value={home.occupancy} onChange={e => setHome({...home, occupancy: e.target.value})}>
+                        <option value="Primary Residence">Primary Residence</option>
+                        <option value="Secondary / Vacation">Secondary / Vacation</option>
+                        <option value="Rental / Investment">Rental / Investment</option>
+                      </select>
+                    </div>
+                  </div>
+                </section>
+              )}
+
               {/* HOME/FARM DWELLING INFO */}
-              {(selectedCats.includes('home') || selectedCats.includes('farm')) && (
+              {(selectedCats.includes('home') || selectedCats.includes('home_new_purchase') || selectedCats.includes('farm')) && (
                 <section className="bg-white p-4 rounded-lg border-l-4 border-[#D4AF37] shadow-sm border border-gray-100">
                   <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 border-b pb-2">
                     <h2 className="text-xl font-bold flex items-center gap-2 text-black"><Home className="w-6 h-6 text-[#D4AF37]" /> Dwelling Details</h2>
